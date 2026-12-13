@@ -101,6 +101,7 @@ function renderAll() {
 function renderTools() {
   const has = Boolean(state.src);
   $('#split').disabled = !has;
+  $('#cut-here').disabled = !has;
   $('#toggle').disabled = !has;
   $('#toggle').textContent = state.segs[state.selected]?.removed ? 'Restore part' : 'Remove part';
   $('#trim-before').disabled = !has;
@@ -427,6 +428,9 @@ $('#open').addEventListener('click', openMenu);
 $('#empty-open').addEventListener('click', openMenu);
 $('#play').addEventListener('click', togglePlay);
 $('#split').addEventListener('click', split);
+// The round button on the playhead. The timeline would treat a press as a seek, so keep it away.
+$('#cut-here').addEventListener('pointerdown', (e) => e.stopPropagation());
+$('#cut-here').addEventListener('click', split);
 $('#toggle').addEventListener('click', toggleSelected);
 $('#trim-before').addEventListener('click', () => state.src && commit(Timeline.trimBefore(state.segs, now())));
 $('#trim-after').addEventListener('click', () => state.src && commit(Timeline.trimAfter(state.segs, now())));

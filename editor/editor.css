@@ -53,6 +53,9 @@ video { width: 100%; height: 100%; object-fit: contain; display: block; filter: 
 .cut::before { content: ""; width: 4px; height: 100%; background: #fff; border-radius: 2px; }
 .cut:hover::before, .cut.dragging::before { background: var(--accent); }
 .playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid #ff5d6c; z-index: 4; pointer-events: none; }
+.cut-here { position: absolute; left: -13px; top: 48px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--canvas); background: #ff5d6c; color: #fff; display: grid; place-items: center; padding: 0; cursor: pointer; pointer-events: auto; box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+.cut-here:hover:not(:disabled) { transform: scale(1.12); filter: brightness(1.1); }
+.cut-here:disabled { display: none; }
 .playhead::before { content: ""; position: absolute; top: 0; left: -7px; border: 6px solid transparent; border-top: 9px solid #ff5d6c; }
 
 .side { grid-column: 2; grid-row: 2 / 4; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
