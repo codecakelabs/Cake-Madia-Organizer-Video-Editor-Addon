@@ -1,0 +1,192 @@
+'use strict';
+// Cuts, adjusts and joins video with FFmpeg. Always argument arrays, never a shell.
+// No Electron imports, so it can be tested on its own.
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { ffmpegFilter } = require('./adjust');
+
+const MAX_SEGMENTS = 500;
+const MIN_LENGTH = 0.05; // seconds
+
+/** Kept ranges, sorted, checked against the real duration. Throws on anything odd. */
+function cleanSegments(segments, duration) {
+  if (!Array.isArray(segments) || !segments.length) throw new Error('Nothing is selected to keep.');
+  if (segments.length > MAX_SEGMENTS) throw new Error(`Too many parts (the limit is ${MAX_SEGMENTS}).`);
+  const out = segments.map((s) => ({ start: Number(s.start), end: Number(s.end) })).sort((a, b) => a.start - b.start);
+  let previousEnd = 0;
+  for (const s of out) {
+    if (!Number.isFinite(s.start) || !Number.isFinite(s.end) || s.start < 0 || s.end > duration + 0.5 || s.end - s.start < MIN_LENGTH) {
+      throw new Error('A part has an invalid start or end time.');
+    }
+    if (s.start < previousEnd - 0.001) throw new Error('Parts overlap.');
+    previousEnd = s.end;
+  }
+  return out.map((s) => ({ start: s.start, end: Math.min(s.end, duration) }));
+}
+
+/** Kept ranges that touch are one continuous piece: no need to cut between them. */
+function coalesce(segments) {
+  const out = [];
+  for (const s of segments) {
+    const last = out[out.length - 1];
+    if (last && s.start - last.end < 0.002) last.end = s.end;
+    else out.push({ ...s });
+  }
+  return out;
+}
+
+const t = (n) => n.toFixed(3);
+const encoder = ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p',
+  '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'];
+
+/** One re-encoded file holding every kept range, in order. */
+function mergedArgs({ source, hasAudio, segments, adjust, out }) {
+  const chains = [];
+  const inputs = [];
+  segments.forEach((s, i) => {
+    chains.push(`[0:v:0]trim=start=${t(s.start)}:end=${t(s.end)},setpts=PTS-STARTPTS[v${i}]`);
+    inputs.push(`[v${i}]`);
+    if (hasAudio) {
+      chains.push(`[0:a:0]atrim=start=${t(s.start)}:end=${t(s.end)},asetpts=PTS-STARTPTS[a${i}]`);
+      inputs.push(`[a${i}]`);
+    }
+  });
+  const colour = ffmpegFilter(adjust);
+  chains.push(`${inputs.join('')}concat=n=${segments.length}:v=1:a=${hasAudio ? 1 : 0}[vj]${hasAudio ? '[a]' : ''}`);
+  chains.push(`[vj]${colour || 'null'}[v]`);
+  return ['-i', source, '-filter_complex', chains.join(';'), '-map', '[v]', ...(hasAudio ? ['-map', '[a]'] : []), ...encoder, out];
+}
+
+/** One re-encoded file for a single range. */
+function partArgs({ source, hasAudio, segment, adjust, out }) {
+  const colour = ffmpegFilter(adjust);
+  return ['-ss', t(segment.start), '-t', t(segment.end - segment.start), '-i', source,
+    '-map', '0:v:0', ...(hasAudio ? ['-map', '0:a:0'] : []), ...(colour ? ['-vf', colour] : []), ...encoder, out];
+}
+
+/** Stream copy: instant and lossless, but cuts land on the nearest keyframe. */
+function copyArgs({ source, segment, out }) {
+  return ['-ss', t(segment.start), '-to', t(segment.end), '-i', source, '-map', '0:v:0', '-map', '0:a:0?',
+    '-c', 'copy', '-avoid_negative_ts', 'make_zero', out];
+}
+
+const listLine = (file) => `file '${file.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`;
+
+/**
+ * Starts an export. `outputs` is one path (merged) or a function index -> path (parts).
+ * Returns { done, cancel }. `done` resolves to { files } or { canceled: true }.
+ */
+function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mode, fast, outputs, onProgress = () => {} }) {
+  const kept = cleanSegments(segments, duration);
+  if (mode !== 'merged' && mode !== 'parts') throw new Error('Unknown export mode.');
+  const copy = Boolean(fast) && !ffmpegFilter(adjust);
+  const pieces = mode === 'merged' ? coalesce(kept) : kept;
+  const total = pieces.reduce((sum, s) => sum + (s.end - s.start), 0);
+
+  let child = null;
+  let canceled = false;
+  const made = []; // temporary files, removed if anything goes wrong
+  const temp = (file) => {
+    const ext = path.extname(file);
+    const tmp = `${file.slice(0, -ext.length || undefined)}.cmo-tmp${ext}`;
+    made.push(tmp);
+    return tmp;
+  };
+
+  /** Runs FFmpeg; `weight` seconds of output are reported as progress from `base`. */
+  const run = (args, base, weight) => new Promise((resolve, reject) => {
+    child = spawn(ffmpeg, ['-v', 'error', '-y', '-nostdin', '-progress', 'pipe:1', '-nostats', ...args], { windowsHide: true });
+    let errors = '';
+    let buffer = '';
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const m = /^out_time_(?:us|ms)=(\d+)/.exec(line);
+        if (m) onProgress(Math.min(1, (base + Math.min(weight, Number(m[1]) / 1e6)) / total));
+      }
+    });
+    child.stderr.on('data', (chunk) => { errors = (errors + chunk).slice(-1500); });
+    child.on('error', (e) => reject(new Error(e.code === 'ENOENT' ? 'FFmpeg was not found. Install it or set FFMPEG_PATH.' : e.message)));
+    child.on('close', (code) => {
+      child = null;
+      if (canceled) resolve();
+      else if (code === 0) resolve();
+      else reject(new Error(errors.trim().split('\n').slice(-3).join('\n') || `FFmpeg stopped with code ${code}.`));
+    });
+  });
+
+  const finish = (files) => {
+    for (const [tmp, final] of files) {
+      fs.rmSync(final, { force: true });
+      fs.renameSync(tmp, final);
+    }
+    return { files: files.map(([, final]) => final) };
+  };
+
+  async function work() {
+    if (mode === 'parts') {
+      const files = [];
+      let base = 0;
+      for (let i = 0; i < pieces.length && !canceled; i++) {
+        const final = outputs(i);
+        const tmp = temp(final);
+        const segment = pieces[i];
+        await run(copy ? copyArgs({ source, segment, out: tmp }) : partArgs({ source, hasAudio, segment, adjust, out: tmp }),
+          base, segment.end - segment.start);
+        base += segment.end - segment.start;
+        files.push([tmp, final]);
+      }
+      return canceled ? { canceled: true } : finish(files);
+    }
+
+    const final = outputs;
+    const tmp = temp(final);
+    if (!copy) {
+      await run(mergedArgs({ source, hasAudio, segments: pieces, adjust, out: tmp }), 0, total);
+      return canceled ? { canceled: true } : finish([[tmp, final]]);
+    }
+    // Copy-and-join: cut each range, then join the pieces without re-encoding.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmo-edit-'));
+    try {
+      const ext = path.extname(final);
+      const cuts = [];
+      let base = 0;
+      for (let i = 0; i < pieces.length && !canceled; i++) {
+        const out = path.join(dir, `${i}${ext}`);
+        await run(copyArgs({ source, segment: pieces[i], out }), base, pieces[i].end - pieces[i].start);
+        base += pieces[i].end - pieces[i].start;
+        cuts.push(out);
+      }
+      if (canceled) return { canceled: true };
+      const list = path.join(dir, 'list.txt');
+      fs.writeFileSync(list, cuts.map(listLine).join('\n'));
+      await run(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', tmp], total, 0);
+      return canceled ? { canceled: true } : finish([[tmp, final]]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const done = work().then((result) => {
+    if (!result.canceled) onProgress(1);
+    return result;
+  }).finally(() => { for (const tmp of made) fs.rmSync(tmp, { force: true }); });
+
+  return { done, cancel() { canceled = true; child?.kill(); } };
+}
+
+/** `name - part 2.mp4` beside the chosen folder, never replacing an existing file. */
+function partName(dir, base, ext, index, taken = new Set()) {
+  let n = 0;
+  for (;;) {
+    const file = path.join(dir, `${base} - part ${index + 1}${n ? ` (${n})` : ''}${ext}`);
+    if (!fs.existsSync(file) && !taken.has(file)) { taken.add(file); return file; }
+    n++;
+  }
+}
+
+module.exports = { startExport, cleanSegments, coalesce, mergedArgs, partArgs, copyArgs, partName, MIN_LENGTH };

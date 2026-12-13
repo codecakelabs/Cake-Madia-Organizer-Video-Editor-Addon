@@ -1,0 +1,14 @@
+# Cake Media Organizer - Video Editor
+
+Extension for Cake Media Organizer. Adds a scissors button to the left rail that opens the editor in its own window.
+
+- **Trim and cut**: split at the playhead, remove or restore any part (start, end or middle), drag a cut to adjust it, undo/redo.
+- **Export**: one merged video, or one file per kept part. Optional fast mode (no re-encode, cuts snap to keyframes).
+- **Colour**: brightness, contrast, saturation, vibrance (exported with FFmpeg; the preview approximates vibrance).
+- Never overwrites the original; needs `ffmpeg` and `ffprobe` (same as the app).
+
+Keys: Space play, S split, Delete remove/restore, Q/W trim start/end, arrows step, Ctrl+Z / Ctrl+Y, Ctrl+O, Ctrl+E.
+
+Install by pushing this folder to the repository named in the app's catalog (`src/main/extensions.js`), then Rail > Extensions > Install.
+
+    node --test test.js

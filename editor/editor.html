@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; media-src file:">
+  <title>Video Editor</title>
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <!-- Live colour preview. The export uses FFmpeg with the same settings. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="adjust" color-interpolation-filters="sRGB">
+      <feComponentTransfer>
+        <feFuncR id="fr" type="linear" slope="1" intercept="0"/>
+        <feFuncG id="fg" type="linear" slope="1" intercept="0"/>
+        <feFuncB id="fb" type="linear" slope="1" intercept="0"/>
+      </feComponentTransfer>
+      <feColorMatrix id="sat" type="saturate" values="1"/>
+    </filter>
+  </svg>
+
+  <div id="app">
+    <header class="bar">
+      <button id="open" class="btn" title="Open a video (Ctrl+O)">Open video…</button>
+      <strong id="title" class="title">No video open</strong>
+      <span class="sp"></span>
+      <button id="export" class="btn primary" disabled title="Export (Ctrl+E)">Export…</button>
+    </header>
+
+    <section class="preview">
+      <div class="screen">
+        <video id="video" preload="auto"></video>
+        <div id="empty" class="empty">
+          <p>Open a video to start editing.</p>
+          <button id="empty-open" class="btn primary">Open video…</button>
+        </div>
+      </div>
+      <div class="transport">
+        <button id="play" class="btn" title="Play / pause (Space)" disabled>Play</button>
+        <span id="time" class="time">0:00.0 / 0:00.0</span>
+        <span class="sp"></span>
+        <label class="check" title="While playing, jump over the parts you removed"><input id="skip" type="checkbox" checked> Skip removed parts</label>
+      </div>
+    </section>
+
+    <section class="edit">
+      <div class="tools">
+        <button id="split" class="btn" title="Split at the playhead (S)">Split</button>
+        <button id="toggle" class="btn" title="Remove or restore the selected part (Delete)">Remove part</button>
+        <button id="trim-before" class="btn" title="Remove everything before the playhead (Q)">Trim start</button>
+        <button id="trim-after" class="btn" title="Remove everything after the playhead (W)">Trim end</button>
+        <span class="sp"></span>
+        <button id="undo" class="btn" title="Undo (Ctrl+Z)">Undo</button>
+        <button id="redo" class="btn" title="Redo (Ctrl+Y)">Redo</button>
+        <label class="zoom">Zoom <input id="zoom" type="range" min="1" max="40" step="0.5" value="1"></label>
+      </div>
+      <div id="scroller" class="scroller">
+        <div id="track" class="track">
+          <div id="ruler" class="ruler"></div>
+          <div id="segments" class="segments"></div>
+          <div id="playhead" class="playhead"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section>
+        <h2>Colour <button id="reset" class="link">Reset</button></h2>
+        <div id="sliders"></div>
+        <p class="hint">The preview approximates Vibrance. The exported video is exact.</p>
+      </section>
+      <section>
+        <h2>Export</h2>
+        <label class="choice"><input type="radio" name="mode" value="merged" checked>
+          <span><strong>One merged video</strong><small>Keeps every green part, joined in order.</small></span></label>
+        <label class="choice"><input type="radio" name="mode" value="parts">
+          <span><strong>Separate parts</strong><small>One file for each kept part.</small></span></label>
+        <label class="check" id="fast-label"><input id="fast" type="checkbox"> Fast, no re-encoding
+          <small id="fast-hint">Instant and lossless, but cuts snap to the nearest keyframe.</small></label>
+        <p id="summary" class="summary"></p>
+      </section>
+      <section class="grow">
+        <h2>Parts</h2>
+        <ol id="parts" class="parts"></ol>
+      </section>
+    </aside>
+  </div>
+
+  <div id="layer"></div>
+  <script src="../adjust.js"></script>
+  <script src="../timeline.js"></script>
+  <script src="editor.js"></script>
+</body>
+</html>
