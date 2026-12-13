@@ -87,6 +87,9 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
 
   let child = null;
   let canceled = false;
+  let part = 0; // which file of a separate-parts export is being written (1-based)
+  const parts = mode === 'parts' ? pieces.length : 0;
+  const report = (fraction) => onProgress({ fraction, part, parts });
   const made = []; // temporary files, removed if anything goes wrong
   const temp = (file) => {
     const ext = path.extname(file);
@@ -106,7 +109,7 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
       buffer = lines.pop();
       for (const line of lines) {
         const m = /^out_time_(?:us|ms)=(\d+)/.exec(line);
-        if (m) onProgress(Math.min(1, (base + Math.min(weight, Number(m[1]) / 1e6)) / total));
+        if (m) report(Math.min(1, (base + Math.min(weight, Number(m[1]) / 1e6)) / total));
       }
     });
     child.stderr.on('data', (chunk) => { errors = (errors + chunk).slice(-1500); });
@@ -132,6 +135,8 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
       const files = [];
       let base = 0;
       for (let i = 0; i < pieces.length && !canceled; i++) {
+        part = i + 1;
+        report(base / total);
         const final = outputs(i);
         const tmp = temp(final);
         const segment = pieces[i];
@@ -172,7 +177,7 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
   }
 
   const done = work().then((result) => {
-    if (!result.canceled) onProgress(1);
+    if (!result.canceled) report(1);
     return result;
   }).finally(() => { for (const tmp of made) fs.rmSync(tmp, { force: true }); });
 

@@ -387,13 +387,17 @@ async function doExport() {
   const mode = document.querySelector('input[name="mode"]:checked').value;
   const bar = el('i');
   const label = el('span', { class: 'muted' }, 'Choose where to save…');
+  const count = el('span', { class: 'muted' });
+  const status = el('div', { class: 'status' }, label, count);
   const cancel = el('button', { class: 'btn', onclick: () => window.editor.cancel() }, 'Cancel');
-  const d = dialog('Exporting', label, el('div', { class: 'bar-outer' }, bar), el('footer', {}, cancel));
+  const d = dialog('Exporting', status, el('div', { class: 'bar-outer' }, bar), el('footer', {}, cancel));
   state.exporting = true;
   renderTools();
-  progressHandler = (p) => {
-    bar.style.width = `${Math.round(p * 100)}%`;
-    label.textContent = `${Math.round(p * 100)}%`;
+  progressHandler = ({ fraction, part, parts }) => {
+    bar.style.width = `${Math.round(fraction * 100)}%`;
+    label.textContent = `${Math.round(fraction * 100)}%`;
+    // Separate parts: which file is being written, out of how many (e.g. 4/10).
+    count.textContent = parts ? `${part}/${parts}` : '';
   };
   try {
     const result = await window.editor.export({

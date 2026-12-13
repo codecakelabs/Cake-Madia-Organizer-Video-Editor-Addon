@@ -69,14 +69,17 @@ test('export with FFmpeg: merged, parts, fast copy, colour, cancel', { skip: !ha
     assert.deepEqual(r.files, [merged]);
     assert.ok(Math.abs(duration(merged) - 5) < 0.3, `merged length ${duration(merged)}`);
     assert.deepEqual(streams(merged).sort(), ['audio', 'video']);
-    assert.strictEqual(seen.at(-1), 1);
+    assert.strictEqual(seen.at(-1).fraction, 1);
+    assert.strictEqual(seen.at(-1).parts, 0, 'no file count when merged');
     assert.ok(!fs.readdirSync(dir).some((f) => f.includes('cmo-tmp')), 'no temporary files left');
 
     // Parts: one file each.
     const taken = new Set();
-    r = await startExport({ ...base, mode: 'parts', outputs: (i) => partName(dir, 'src', '.mp4', i, taken) }).done;
+    const counted = [];
+    r = await startExport({ ...base, mode: 'parts', outputs: (i) => partName(dir, 'src', '.mp4', i, taken), onProgress: (p) => counted.push(p) }).done;
     assert.strictEqual(r.files.length, 2);
     assert.ok(Math.abs(duration(r.files[0]) - 2) < 0.3 && Math.abs(duration(r.files[1]) - 3) < 0.3);
+    assert.deepEqual(counted.at(-1), { fraction: 1, part: 2, parts: 2 });
 
     // Colour changes still produce a valid, same-length video.
     const colour = path.join(dir, 'colour.mp4');
