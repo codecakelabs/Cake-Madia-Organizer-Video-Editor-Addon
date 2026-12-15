@@ -110,6 +110,7 @@ function renderTools() {
   $('#redo').disabled = !state.redo.length;
   $('#play').disabled = !has;
   $('#export').disabled = !has || !kept().length || state.exporting;
+  $('#delete-original').disabled = !has || state.exporting;
   const neutral = Adjust.isNeutral(state.adjust);
   $('#fast').disabled = !neutral;
   if (!neutral) $('#fast').checked = false;
@@ -330,6 +331,25 @@ function setSource(info) {
   $('#empty').hidden = true;
   video.src = info.url;
   video.currentTime = 0;
+  // A destructive option should never silently carry over to a video the user didn't choose it for.
+  $('#delete-original').checked = false;
+  renderAll();
+}
+
+/** The source file is gone (deleted after export): drop back to the empty state. */
+function clearSource() {
+  state.src = null;
+  state.segs = [];
+  state.undo = [];
+  state.redo = [];
+  video.removeAttribute('src');
+  video.load();
+  $('#title').textContent = 'No video open';
+  document.title = 'Video Editor';
+  $('#empty').replaceChildren(
+    el('p', {}, 'The original was moved to the Recycle Bin. Open another video to continue.'),
+    el('button', { class: 'btn primary', onclick: openMenu }, 'Open video…'));
+  $('#empty').hidden = false;
   renderAll();
 }
 
@@ -403,15 +423,19 @@ async function doExport() {
   try {
     const result = await window.editor.export({
       mode, fast: $('#fast').checked && !$('#fast').disabled, adjust: state.adjust,
-      segments: kept(),
+      segments: kept(), deleteOriginal: $('#delete-original').checked,
     });
     d.close();
     if (result.canceled) return;
     const first = result.files[0];
+    const note = result.deletedOriginal ? 'The original file was moved to the Recycle Bin.'
+      : result.deleteError ? `Could not delete the original: ${result.deleteError}` : '';
     const done = dialog('Export finished',
       el('p', {}, result.files.length === 1 ? `Saved ${first.split(/[\\/]/).pop()}` : `Saved ${result.files.length} files.`),
+      note && el('p', { class: result.deleteError ? 'error' : 'muted' }, note),
       el('footer', {}, el('button', { class: 'btn', onclick: () => window.editor.reveal(first) }, 'Show in folder'),
         el('button', { class: 'btn primary', onclick: () => done.close() }, 'Done')));
+    if (result.deletedOriginal) clearSource();
   } catch (e) {
     d.close();
     showError(e);

@@ -6,6 +6,7 @@ Extension for Cake Media Organizer. Adds a scissors button to the left rail that
 - **Export**: one merged video, or one file per kept part. Optional fast mode (no re-encode, cuts snap to keyframes).
 - **Colour**: brightness, contrast, saturation, vibrance (exported with FFmpeg; the preview approximates vibrance).
 - Never overwrites the original; needs `ffmpeg` and `ffprobe` (same as the app).
+- Optional **"Delete original video after export"** toggle: once export finishes successfully, moves the source file to the Recycle Bin. Off by default, and resets whenever a new video is opened.
 
 Keys: Space play, S split, Delete remove/restore, Q/W trim start/end, arrows step, Ctrl+Z / Ctrl+Y, Ctrl+O, Ctrl+E.
 

@@ -69,7 +69,7 @@ exports.activate = (host) => {
     async export(event, request) {
       if (!source) throw new Error('Open a video first.');
       if (job) throw new Error('An export is already running.');
-      const { mode, fast, segments, adjust } = request || {};
+      const { mode, fast, segments, adjust, deleteOriginal } = request || {};
       const ext = path.extname(source.path);
       const base = path.basename(source.path, ext);
       const copyExt = fast ? ext : '.mp4';
@@ -99,6 +99,15 @@ exports.activate = (host) => {
         });
         const result = await job.done;
         if (result.files) result.files.forEach((f) => produced.add(f));
+        if (!result.canceled && deleteOriginal) {
+          try {
+            await shell.trashItem(source.path);
+            result.deletedOriginal = true;
+            source = null; // the file is gone; the editor must open something else to continue
+          } catch (e) {
+            result.deleteError = e.message || String(e);
+          }
+        }
         return result;
       } finally {
         job = null;

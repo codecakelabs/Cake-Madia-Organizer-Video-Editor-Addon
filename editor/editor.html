@@ -82,6 +82,15 @@
           <span><strong>Separate parts</strong><small>One file for each kept part.</small></span></label>
         <label class="check" id="fast-label"><input id="fast" type="checkbox"> Fast, no re-encoding
           <small id="fast-hint">Instant and lossless, but cuts snap to the nearest keyframe.</small></label>
+        <label class="switch" id="delete-original-label">
+          <span class="switch-text">Delete original video after export
+            <small>Moves the original file to the Recycle Bin once the export finishes successfully.</small>
+          </span>
+          <span class="switch-control">
+            <input id="delete-original" type="checkbox">
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
         <p id="summary" class="summary"></p>
       </section>
       <section class="grow">
