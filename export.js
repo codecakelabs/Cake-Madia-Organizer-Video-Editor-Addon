@@ -136,9 +136,7 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
       if (Date.now() - lastActivity < STALL_MS) return;
       clearInterval(watchdog);
       child?.kill();
-      const err = new Error(`The encoder stopped responding.${gpuHint}`);
-      err.stalled = true; // a hang is almost always the encoder/driver, not the source file: retrying would just hang again
-      reject(err);
+      reject(new Error(`The encoder stopped responding.${gpuHint}`));
     }, 2000);
     child.stdout.on('data', (chunk) => {
       lastActivity = Date.now();
@@ -162,16 +160,18 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
   });
 
   /**
-   * Runs `buildArgs(false)`; on a real failure (not a cancel, not an encoder stall, which retrying
-   * never fixes) tries once more with `buildArgs(true)` — tolerant decode flags, for a source file
-   * that may be damaged. If that still fails, the error says so plainly instead of leaving the
-   * normal failure message, which would otherwise look identical to any other export error.
+   * Runs `buildArgs(false)`; on any real failure (not a cancel) tries once more with
+   * `buildArgs(true)` — tolerant decode flags, for a source file that may be damaged. This
+   * includes a stall: a hang can look identical across CPU and every GPU encoder when the
+   * actual problem is the decoder getting stuck on malformed input, not the encoder itself.
+   * If the retry still fails, the error says so plainly instead of leaving the normal failure
+   * message, which would otherwise look identical to any other export error.
    */
   async function runWithRecovery(buildArgs, base, weight) {
     try {
       await run(buildArgs(false), base, weight);
     } catch (e) {
-      if (canceled || e.stalled) throw e;
+      if (canceled) throw e;
       report(base / total);
       onProgress({ fraction: base / total, part, parts, recovering: true });
       try {

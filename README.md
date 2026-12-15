@@ -8,7 +8,7 @@ Extension for Cake Media Organizer. Adds a scissors button to the left rail that
 - **Colour**: brightness, contrast, saturation, vibrance (exported with FFmpeg; the preview approximates vibrance).
 - Never overwrites the original; needs `ffmpeg` and `ffprobe` (same as the app).
 - If an export fails (other than a GPU encoder hang, where retrying won't help), it's automatically retried once with error-tolerant decode flags, for a source file that may be damaged. If that also fails, the error says so plainly.
-- Optional **"Delete original video after export"** toggle: once export finishes successfully, moves the source file to the Recycle Bin. Off by default, and resets whenever a new video is opened.
+- Optional **"Delete original video after export"** toggle: once export finishes successfully, moves the source file to the Recycle Bin and removes it from the library list (when opened from the library) instead of leaving it to show as "missing". Off by default, and resets whenever a new video is opened.
 
 Keys: Space play, S split, Delete remove/restore, Q/W trim start/end, arrows step, Ctrl+Z / Ctrl+Y, Ctrl+O, Ctrl+E.
 

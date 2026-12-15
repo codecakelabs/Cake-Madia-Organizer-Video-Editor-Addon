@@ -85,10 +85,10 @@ exports.activate = (host) => {
 
   const alive = () => win && !win.isDestroyed();
 
-  async function load(file) {
+  async function load(file, videoId = null) {
     const info = await probe(ffprobe, file);
     if (!(info.duration > 0)) throw new Error('Could not read the length of this video.');
-    source = { path: file, name: path.basename(file), ...info };
+    source = { path: file, name: path.basename(file), videoId, ...info };
     return describe();
   }
 
@@ -105,7 +105,7 @@ exports.activate = (host) => {
     async 'open-library'(_, id) {
       const file = host.videoPath(Number(id));
       if (!file) throw new Error('That video is not in the library any more.');
-      return load(file);
+      return load(file, Number(id));
     },
     async 'pick-file'() {
       const r = await dialog.showOpenDialog(win, {
@@ -153,6 +153,9 @@ exports.activate = (host) => {
           try {
             await shell.trashItem(source.path);
             result.deletedOriginal = true;
+            // Remove it from the library list now, instead of leaving it to show as "missing"
+            // until the next scan notices the file is gone.
+            if (source.videoId != null) host.forgetVideo(source.videoId);
             source = null; // the file is gone; the editor must open something else to continue
           } catch (e) {
             result.deleteError = e.message || String(e);
@@ -217,7 +220,7 @@ exports.activate = (host) => {
       if (id) {
         const file = host.videoPath(id);
         if (file) {
-          await load(file).catch(() => { source = null; });
+          await load(file, id).catch(() => { source = null; });
           if (alive()) win.webContents.send('ve:source-ready');
         }
       }
