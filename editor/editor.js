@@ -429,7 +429,8 @@ async function doExport() {
   renderTools();
   progressHandler = ({ fraction, part, parts }) => {
     bar.style.width = `${Math.round(fraction * 100)}%`;
-    label.textContent = `${Math.round(fraction * 100)}%`;
+    // Encoder startup (GPU init especially) can take a few seconds with nothing to report yet.
+    label.textContent = fraction > 0 ? `${Math.round(fraction * 100)}%` : 'Starting the encoder…';
     // Separate parts: which file is being written, out of how many (e.g. 4/10).
     count.textContent = parts ? `${part}/${parts}` : '';
   };

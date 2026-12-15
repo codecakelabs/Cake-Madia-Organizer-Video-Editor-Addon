@@ -139,6 +139,9 @@ exports.activate = (host) => {
         outputs = (i) => partName(r.filePaths[0], base, copyExt, i, taken);
       }
       const send = (value) => { if (alive()) win.webContents.send('ve:progress', value); };
+      // The save dialog is answered; mark the transition so the renderer never shows a stale
+      // "Choose where to save…" label while the encoder is starting (which can take a few seconds).
+      send({ fraction: 0, part: 0, parts: 0 });
       try {
         job = startExport({
           ffmpeg: host.ffmpeg, source: source.path, duration: source.duration, hasAudio: source.hasAudio,

@@ -111,12 +111,28 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
     return tmp;
   };
 
+  // A GPU encoder can hang during initialization on some driver/hybrid-GPU setups, producing
+  // no output at all. Kill it and report a clear, actionable error instead of waiting forever.
+  const STALL_MS = 30000;
+  const gpuHint = String(encoder || 'cpu').split(':')[0] !== 'cpu'
+    ? ' This can happen with a GPU encoder on some systems — try CPU (x264), or a different GPU if more than one is available.'
+    : '';
+
   /** Runs FFmpeg; `weight` seconds of output are reported as progress from `base`. */
   const run = (args, base, weight) => new Promise((resolve, reject) => {
     child = spawn(ffmpeg, ['-v', 'error', '-y', '-nostdin', '-progress', 'pipe:1', '-nostats', ...args], { windowsHide: true });
     let errors = '';
     let buffer = '';
+    let lastActivity = Date.now();
+    const watchdog = setInterval(() => {
+      if (canceled) return clearInterval(watchdog);
+      if (Date.now() - lastActivity < STALL_MS) return;
+      clearInterval(watchdog);
+      child?.kill();
+      reject(new Error(`The encoder stopped responding.${gpuHint}`));
+    }, 2000);
     child.stdout.on('data', (chunk) => {
+      lastActivity = Date.now();
       buffer += chunk;
       const lines = buffer.split('\n');
       buffer = lines.pop();
@@ -125,9 +141,10 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
         if (m) report(Math.min(1, (base + Math.min(weight, Number(m[1]) / 1e6)) / total));
       }
     });
-    child.stderr.on('data', (chunk) => { errors = (errors + chunk).slice(-1500); });
-    child.on('error', (e) => reject(new Error(e.code === 'ENOENT' ? 'FFmpeg was not found. Install it or set FFMPEG_PATH.' : e.message)));
+    child.stderr.on('data', (chunk) => { lastActivity = Date.now(); errors = (errors + chunk).slice(-1500); });
+    child.on('error', (e) => { clearInterval(watchdog); reject(new Error(e.code === 'ENOENT' ? 'FFmpeg was not found. Install it or set FFMPEG_PATH.' : e.message)); });
     child.on('close', (code) => {
+      clearInterval(watchdog);
       child = null;
       if (canceled) resolve();
       else if (code === 0) resolve();

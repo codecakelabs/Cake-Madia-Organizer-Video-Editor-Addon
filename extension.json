@@ -1,7 +1,7 @@
 {
   "id": "video-editor",
   "name": "Video Editor",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Trim, cut out parts, adjust colours and export videos.",
   "main": "index.js",
   "rail": { "title": "Video editor", "icon": "scissors" }
