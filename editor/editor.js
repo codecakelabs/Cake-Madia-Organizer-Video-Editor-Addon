@@ -427,10 +427,11 @@ async function doExport() {
   const d = dialog('Exporting', status, el('div', { class: 'bar-outer' }, bar), el('footer', {}, cancel));
   state.exporting = true;
   renderTools();
-  progressHandler = ({ fraction, part, parts }) => {
+  progressHandler = ({ fraction, part, parts, recovering }) => {
     bar.style.width = `${Math.round(fraction * 100)}%`;
     // Encoder startup (GPU init especially) can take a few seconds with nothing to report yet.
-    label.textContent = fraction > 0 ? `${Math.round(fraction * 100)}%` : 'Starting the encoder…';
+    label.textContent = recovering ? 'The first attempt failed — retrying with error-tolerant decoding…'
+      : fraction > 0 ? `${Math.round(fraction * 100)}%` : 'Starting the encoder…';
     // Separate parts: which file is being written, out of how many (e.g. 4/10).
     count.textContent = parts ? `${part}/${parts}` : '';
   };

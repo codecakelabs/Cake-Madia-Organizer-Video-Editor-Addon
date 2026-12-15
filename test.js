@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const T = require('./timeline');
 const Adjust = require('./adjust');
-const { startExport, cleanSegments, coalesce, partName, videoEncoderArgs } = require('./export');
+const { startExport, cleanSegments, coalesce, partName, videoEncoderArgs, mergedArgs, partArgs, copyArgs } = require('./export');
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
@@ -51,6 +51,41 @@ test('videoEncoderArgs: picks the right codec, with a GPU index for nvenc', () =
   assert.match(videoEncoderArgs('qsv').join(' '), /^-c:v h264_qsv /);
   assert.match(videoEncoderArgs('amf').join(' '), /^-c:v h264_amf /);
 });
+
+test('recovery flags only appear when asked for, on the input side', () => {
+  const merged = { source: 'in.mp4', hasAudio: true, segments: [{ start: 0, end: 1 }], adjust: {}, out: 'out.mp4' };
+  assert.ok(!mergedArgs(merged).includes('-err_detect'));
+  const recovered = mergedArgs({ ...merged, recover: true });
+  assert.ok(recovered.slice(0, recovered.indexOf('-i')).includes('-err_detect'), 'recovery flags precede -i');
+  const part = { source: 'in.mp4', hasAudio: true, segment: { start: 0, end: 1 }, adjust: {}, out: 'out.mp4' };
+  assert.ok(!partArgs(part).includes('-err_detect'));
+  assert.ok(partArgs({ ...part, recover: true }).includes('-err_detect'));
+  const copy = { source: 'in.mp4', segment: { start: 0, end: 1 }, out: 'out.mp4' };
+  assert.ok(!copyArgs(copy).includes('-err_detect'));
+  assert.ok(copyArgs({ ...copy, recover: true }).includes('-err_detect'));
+});
+
+test('export retries once with recovery flags, then reports clearly if a file truly cannot be read',
+  { skip: !hasFfmpeg }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmo-ve-bad-'));
+    try {
+      const source = path.join(dir, 'broken.mp4');
+      fs.writeFileSync(source, 'this is not a video file');
+      const out = path.join(dir, 'out.mp4');
+      const seen = [];
+      await assert.rejects(
+        startExport({
+          ffmpeg: FFMPEG, source, duration: 2, hasAudio: false, segments: [{ start: 0, end: 2 }],
+          adjust: {}, mode: 'merged', outputs: out, onProgress: (p) => seen.push(p),
+        }).done,
+        /may be damaged/,
+      );
+      assert.ok(seen.some((p) => p.recovering), 'a recovery attempt was made');
+      assert.ok(!fs.existsSync(out), 'no partial/broken output left behind');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
 test('export refuses bad segments', () => {
   assert.throws(() => cleanSegments([], 10), /Nothing/);

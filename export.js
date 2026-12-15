@@ -39,6 +39,9 @@ function coalesce(segments) {
 
 const t = (n) => n.toFixed(3);
 const AUDIO = ['-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'];
+// Tolerant demux/decode: skip bad packets and fix broken timestamps instead of giving up.
+// Only used on a retry, after a first attempt with normal (strict) flags has failed.
+const RECOVERY_FLAGS = ['-err_detect', 'ignore_err', '-fflags', '+discardcorrupt+genpts'];
 
 /** CPU (libx264) is the default and the only option guaranteed to work everywhere. GPU choices
  * are only ever offered after `detectEncoders` has actually confirmed they work (see index.js). */
@@ -55,7 +58,7 @@ function videoEncoderArgs(choice) {
 const encoderArgs = (choice) => [...videoEncoderArgs(choice), ...AUDIO];
 
 /** One re-encoded file holding every kept range, in order. */
-function mergedArgs({ source, hasAudio, segments, adjust, encoder, out }) {
+function mergedArgs({ source, hasAudio, segments, adjust, encoder, recover, out }) {
   const chains = [];
   const inputs = [];
   segments.forEach((s, i) => {
@@ -69,19 +72,20 @@ function mergedArgs({ source, hasAudio, segments, adjust, encoder, out }) {
   const colour = ffmpegFilter(adjust);
   chains.push(`${inputs.join('')}concat=n=${segments.length}:v=1:a=${hasAudio ? 1 : 0}[vj]${hasAudio ? '[a]' : ''}`);
   chains.push(`[vj]${colour || 'null'}[v]`);
-  return ['-i', source, '-filter_complex', chains.join(';'), '-map', '[v]', ...(hasAudio ? ['-map', '[a]'] : []), ...encoderArgs(encoder), out];
+  return [...(recover ? RECOVERY_FLAGS : []), '-i', source, '-filter_complex', chains.join(';'), '-map', '[v]',
+    ...(hasAudio ? ['-map', '[a]'] : []), ...encoderArgs(encoder), out];
 }
 
 /** One re-encoded file for a single range. */
-function partArgs({ source, hasAudio, segment, adjust, encoder, out }) {
+function partArgs({ source, hasAudio, segment, adjust, encoder, recover, out }) {
   const colour = ffmpegFilter(adjust);
-  return ['-ss', t(segment.start), '-t', t(segment.end - segment.start), '-i', source,
+  return ['-ss', t(segment.start), '-t', t(segment.end - segment.start), ...(recover ? RECOVERY_FLAGS : []), '-i', source,
     '-map', '0:v:0', ...(hasAudio ? ['-map', '0:a:0'] : []), ...(colour ? ['-vf', colour] : []), ...encoderArgs(encoder), out];
 }
 
 /** Stream copy: instant and lossless, but cuts land on the nearest keyframe. */
-function copyArgs({ source, segment, out }) {
-  return ['-ss', t(segment.start), '-to', t(segment.end), '-i', source, '-map', '0:v:0', '-map', '0:a:0?',
+function copyArgs({ source, segment, recover, out }) {
+  return ['-ss', t(segment.start), '-to', t(segment.end), ...(recover ? RECOVERY_FLAGS : []), '-i', source, '-map', '0:v:0', '-map', '0:a:0?',
     '-c', 'copy', '-avoid_negative_ts', 'make_zero', out];
 }
 
@@ -132,7 +136,9 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
       if (Date.now() - lastActivity < STALL_MS) return;
       clearInterval(watchdog);
       child?.kill();
-      reject(new Error(`The encoder stopped responding.${gpuHint}`));
+      const err = new Error(`The encoder stopped responding.${gpuHint}`);
+      err.stalled = true; // a hang is almost always the encoder/driver, not the source file: retrying would just hang again
+      reject(err);
     }, 2000);
     child.stdout.on('data', (chunk) => {
       lastActivity = Date.now();
@@ -155,6 +161,28 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
     });
   });
 
+  /**
+   * Runs `buildArgs(false)`; on a real failure (not a cancel, not an encoder stall, which retrying
+   * never fixes) tries once more with `buildArgs(true)` — tolerant decode flags, for a source file
+   * that may be damaged. If that still fails, the error says so plainly instead of leaving the
+   * normal failure message, which would otherwise look identical to any other export error.
+   */
+  async function runWithRecovery(buildArgs, base, weight) {
+    try {
+      await run(buildArgs(false), base, weight);
+    } catch (e) {
+      if (canceled || e.stalled) throw e;
+      report(base / total);
+      onProgress({ fraction: base / total, part, parts, recovering: true });
+      try {
+        await run(buildArgs(true), base, weight);
+      } catch {
+        if (canceled) return;
+        throw new Error(`${e.message}\n\nThis video may be damaged: a second attempt with error-tolerant decoding was also unable to finish.`);
+      }
+    }
+  }
+
   const finish = (files) => {
     for (const [tmp, final] of files) {
       fs.rmSync(final, { force: true });
@@ -173,7 +201,8 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
         const final = outputs(i);
         const tmp = temp(final);
         const segment = pieces[i];
-        await run(copy ? copyArgs({ source, segment, out: tmp }) : partArgs({ source, hasAudio, segment, adjust, encoder, out: tmp }),
+        await runWithRecovery(
+          (recover) => (copy ? copyArgs({ source, segment, recover, out: tmp }) : partArgs({ source, hasAudio, segment, adjust, encoder, recover, out: tmp })),
           base, segment.end - segment.start);
         base += segment.end - segment.start;
         files.push([tmp, final]);
@@ -184,7 +213,7 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
     const final = outputs;
     const tmp = temp(final);
     if (!copy) {
-      await run(mergedArgs({ source, hasAudio, segments: pieces, adjust, encoder, out: tmp }), 0, total);
+      await runWithRecovery((recover) => mergedArgs({ source, hasAudio, segments: pieces, adjust, encoder, recover, out: tmp }), 0, total);
       return canceled ? { canceled: true } : finish([[tmp, final]]);
     }
     // Copy-and-join: cut each range, then join the pieces without re-encoding.
@@ -195,7 +224,7 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
       let base = 0;
       for (let i = 0; i < pieces.length && !canceled; i++) {
         const out = path.join(dir, `${i}${ext}`);
-        await run(copyArgs({ source, segment: pieces[i], out }), base, pieces[i].end - pieces[i].start);
+        await runWithRecovery((recover) => copyArgs({ source, segment: pieces[i], recover, out }), base, pieces[i].end - pieces[i].start);
         base += pieces[i].end - pieces[i].start;
         cuts.push(out);
       }
