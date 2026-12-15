@@ -6,7 +6,46 @@ const { pathToFileURL } = require('node:url');
 const { startExport, partName } = require('./export');
 
 const VIDEO_TYPES = ['mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg', 'ogv', '3gp'];
-const CHANNELS = ['source', 'library', 'open-library', 'pick-file', 'export', 'cancel', 'reveal'];
+const CHANNELS = ['source', 'library', 'open-library', 'pick-file', 'export', 'cancel', 'reveal', 'encoders'];
+
+/** Actually tries the encoder (a few compiled-in ones never work without matching hardware/drivers). */
+function tryEncoder(ffmpeg, codec) {
+  return new Promise((resolve) => {
+    execFile(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'nullsrc=s=64x64:d=0.1', '-frames:v', '1',
+      '-c:v', codec, '-f', 'null', '-'], { timeout: 8000, windowsHide: true }, (err) => resolve(!err));
+  });
+}
+
+/** NVIDIA GPUs, in the order nvenc's own `-gpu` index expects. Empty if nvidia-smi is unavailable. */
+function listNvidiaGpus() {
+  return new Promise((resolve) => {
+    execFile('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader'],
+      { timeout: 4000, windowsHide: true }, (err, stdout) => {
+        resolve(err ? [] : String(stdout).split('\n').map((s) => s.trim()).filter(Boolean));
+      });
+  });
+}
+
+let encodersCache = null;
+/** CPU is always offered; GPU options only appear once actually confirmed to work. */
+async function detectEncoders(ffmpeg) {
+  if (encodersCache) return encodersCache;
+  const [nvenc, qsv, amf, gpus] = await Promise.all([
+    tryEncoder(ffmpeg, 'h264_nvenc'),
+    tryEncoder(ffmpeg, 'h264_qsv'),
+    process.platform === 'win32' ? tryEncoder(ffmpeg, 'h264_amf') : Promise.resolve(false),
+    listNvidiaGpus(),
+  ]);
+  const options = [{ id: 'cpu', label: 'CPU (x264)' }];
+  if (nvenc) {
+    if (gpus.length > 1) gpus.forEach((name, i) => options.push({ id: `nvenc:${i}`, label: `GPU: ${name} (NVENC)` }));
+    else options.push({ id: 'nvenc', label: gpus[0] ? `GPU: ${gpus[0]} (NVENC)` : 'GPU (NVIDIA NVENC)' });
+  }
+  if (qsv) options.push({ id: 'qsv', label: 'GPU (Intel Quick Sync)' });
+  if (amf) options.push({ id: 'amf', label: 'GPU (AMD AMF)' });
+  encodersCache = options;
+  return options;
+}
 
 function probe(ffprobe, file) {
   return new Promise((resolve, reject) => {
@@ -53,6 +92,7 @@ exports.activate = (host) => {
 
   const handlers = {
     source: () => describe(),
+    encoders: () => detectEncoders(host.ffmpeg),
     library: () => host.getState().videos.filter((v) => !v.missing && v.durationMs)
       .map((v) => ({ id: v.id, name: v.name, durationMs: v.durationMs })),
     async 'open-library'(_, id) {
@@ -69,7 +109,7 @@ exports.activate = (host) => {
     async export(event, request) {
       if (!source) throw new Error('Open a video first.');
       if (job) throw new Error('An export is already running.');
-      const { mode, fast, segments, adjust, deleteOriginal } = request || {};
+      const { mode, fast, segments, adjust, deleteOriginal, encoder } = request || {};
       const ext = path.extname(source.path);
       const base = path.basename(source.path, ext);
       const copyExt = fast ? ext : '.mp4';
@@ -95,7 +135,7 @@ exports.activate = (host) => {
       try {
         job = startExport({
           ffmpeg: host.ffmpeg, source: source.path, duration: source.duration, hasAudio: source.hasAudio,
-          segments, adjust, mode, fast, outputs, onProgress: send,
+          segments, adjust, mode, fast, encoder, outputs, onProgress: send,
         });
         const result = await job.done;
         if (result.files) result.files.forEach((f) => produced.add(f));

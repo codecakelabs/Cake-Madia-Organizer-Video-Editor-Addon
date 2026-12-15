@@ -38,11 +38,24 @@ function coalesce(segments) {
 }
 
 const t = (n) => n.toFixed(3);
-const encoder = ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p',
-  '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'];
+const AUDIO = ['-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'];
+
+/** CPU (libx264) is the default and the only option guaranteed to work everywhere. GPU choices
+ * are only ever offered after `detectEncoders` has actually confirmed they work (see index.js). */
+function videoEncoderArgs(choice) {
+  const [kind, gpu] = String(choice || 'cpu').split(':');
+  if (kind === 'nvenc') {
+    return ['-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', '20', '-b:v', '0',
+      '-pix_fmt', 'yuv420p', ...(gpu !== undefined ? ['-gpu', gpu] : [])];
+  }
+  if (kind === 'qsv') return ['-c:v', 'h264_qsv', '-preset', 'medium', '-global_quality', '20', '-pix_fmt', 'yuv420p'];
+  if (kind === 'amf') return ['-c:v', 'h264_amf', '-quality', 'balanced', '-rc', 'cqp', '-qp_i', '20', '-qp_p', '20', '-qp_b', '20', '-pix_fmt', 'yuv420p'];
+  return ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p'];
+}
+const encoderArgs = (choice) => [...videoEncoderArgs(choice), ...AUDIO];
 
 /** One re-encoded file holding every kept range, in order. */
-function mergedArgs({ source, hasAudio, segments, adjust, out }) {
+function mergedArgs({ source, hasAudio, segments, adjust, encoder, out }) {
   const chains = [];
   const inputs = [];
   segments.forEach((s, i) => {
@@ -56,14 +69,14 @@ function mergedArgs({ source, hasAudio, segments, adjust, out }) {
   const colour = ffmpegFilter(adjust);
   chains.push(`${inputs.join('')}concat=n=${segments.length}:v=1:a=${hasAudio ? 1 : 0}[vj]${hasAudio ? '[a]' : ''}`);
   chains.push(`[vj]${colour || 'null'}[v]`);
-  return ['-i', source, '-filter_complex', chains.join(';'), '-map', '[v]', ...(hasAudio ? ['-map', '[a]'] : []), ...encoder, out];
+  return ['-i', source, '-filter_complex', chains.join(';'), '-map', '[v]', ...(hasAudio ? ['-map', '[a]'] : []), ...encoderArgs(encoder), out];
 }
 
 /** One re-encoded file for a single range. */
-function partArgs({ source, hasAudio, segment, adjust, out }) {
+function partArgs({ source, hasAudio, segment, adjust, encoder, out }) {
   const colour = ffmpegFilter(adjust);
   return ['-ss', t(segment.start), '-t', t(segment.end - segment.start), '-i', source,
-    '-map', '0:v:0', ...(hasAudio ? ['-map', '0:a:0'] : []), ...(colour ? ['-vf', colour] : []), ...encoder, out];
+    '-map', '0:v:0', ...(hasAudio ? ['-map', '0:a:0'] : []), ...(colour ? ['-vf', colour] : []), ...encoderArgs(encoder), out];
 }
 
 /** Stream copy: instant and lossless, but cuts land on the nearest keyframe. */
@@ -78,7 +91,7 @@ const listLine = (file) => `file '${file.replace(/\\/g, '/').replace(/'/g, "'\\'
  * Starts an export. `outputs` is one path (merged) or a function index -> path (parts).
  * Returns { done, cancel }. `done` resolves to { files } or { canceled: true }.
  */
-function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mode, fast, outputs, onProgress = () => {} }) {
+function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mode, fast, encoder, outputs, onProgress = () => {} }) {
   const kept = cleanSegments(segments, duration);
   if (mode !== 'merged' && mode !== 'parts') throw new Error('Unknown export mode.');
   const copy = Boolean(fast) && !ffmpegFilter(adjust);
@@ -140,7 +153,7 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
         const final = outputs(i);
         const tmp = temp(final);
         const segment = pieces[i];
-        await run(copy ? copyArgs({ source, segment, out: tmp }) : partArgs({ source, hasAudio, segment, adjust, out: tmp }),
+        await run(copy ? copyArgs({ source, segment, out: tmp }) : partArgs({ source, hasAudio, segment, adjust, encoder, out: tmp }),
           base, segment.end - segment.start);
         base += segment.end - segment.start;
         files.push([tmp, final]);
@@ -151,7 +164,7 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
     const final = outputs;
     const tmp = temp(final);
     if (!copy) {
-      await run(mergedArgs({ source, hasAudio, segments: pieces, adjust, out: tmp }), 0, total);
+      await run(mergedArgs({ source, hasAudio, segments: pieces, adjust, encoder, out: tmp }), 0, total);
       return canceled ? { canceled: true } : finish([[tmp, final]]);
     }
     // Copy-and-join: cut each range, then join the pieces without re-encoding.
@@ -194,4 +207,4 @@ function partName(dir, base, ext, index, taken = new Set()) {
   }
 }
 
-module.exports = { startExport, cleanSegments, coalesce, mergedArgs, partArgs, copyArgs, partName, MIN_LENGTH };
+module.exports = { startExport, cleanSegments, coalesce, mergedArgs, partArgs, copyArgs, partName, videoEncoderArgs, MIN_LENGTH };

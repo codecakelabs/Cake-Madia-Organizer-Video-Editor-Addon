@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const T = require('./timeline');
 const Adjust = require('./adjust');
-const { startExport, cleanSegments, coalesce, partName } = require('./export');
+const { startExport, cleanSegments, coalesce, partName, videoEncoderArgs } = require('./export');
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
@@ -40,6 +40,16 @@ test('adjust: neutral is no filter, values map to FFmpeg', () => {
   const f = Adjust.ffmpegFilter({ brightness: 50, contrast: -20, saturation: 100, vibrance: 25 });
   assert.match(f, /^eq=brightness=0\.2000:contrast=0\.9000:saturation=2\.0000,vibrance=intensity=0\.5000$/);
   assert.strictEqual(Adjust.ffmpegFilter({ vibrance: 10 }), 'vibrance=intensity=0.2000');
+});
+
+test('videoEncoderArgs: picks the right codec, with a GPU index for nvenc', () => {
+  assert.deepEqual(videoEncoderArgs(undefined), ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p']);
+  assert.deepEqual(videoEncoderArgs('cpu'), videoEncoderArgs(undefined));
+  assert.match(videoEncoderArgs('nvenc').join(' '), /^-c:v h264_nvenc /);
+  assert.ok(!videoEncoderArgs('nvenc').includes('-gpu'), 'no -gpu flag with a single, unindexed GPU');
+  assert.deepEqual(videoEncoderArgs('nvenc:1').slice(-2), ['-gpu', '1']);
+  assert.match(videoEncoderArgs('qsv').join(' '), /^-c:v h264_qsv /);
+  assert.match(videoEncoderArgs('amf').join(' '), /^-c:v h264_amf /);
 });
 
 test('export refuses bad segments', () => {

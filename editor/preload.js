@@ -5,6 +5,7 @@ const invoke = (name) => (...args) => ipcRenderer.invoke(`ve:${name}`, ...args);
 
 contextBridge.exposeInMainWorld('editor', {
   source: invoke('source'),
+  encoders: invoke('encoders'),
   library: invoke('library'),
   openLibrary: invoke('open-library'),
   pickFile: invoke('pick-file'),

@@ -111,6 +111,10 @@ function renderTools() {
   $('#play').disabled = !has;
   $('#export').disabled = !has || !kept().length || state.exporting;
   $('#delete-original').disabled = !has || state.exporting;
+  const fastActive = $('#fast').checked && !$('#fast').disabled;
+  $('#encoder').disabled = !has || state.exporting || fastActive;
+  $('#encoder').title = fastActive
+    ? 'Not used in fast mode (no re-encoding happens).' : 'Encoder used to export.';
   const neutral = Adjust.isNeutral(state.adjust);
   $('#fast').disabled = !neutral;
   if (!neutral) $('#fast').checked = false;
@@ -400,6 +404,15 @@ async function openMenu() {
 
 let progressHandler = null;
 
+// ---- encoder selection -------------------------------------------------------
+
+/** GPU options only ever appear once the main process has confirmed they actually work. */
+async function loadEncoders() {
+  let options = [{ id: 'cpu', label: 'CPU (x264)' }];
+  try { options = await window.editor.encoders(); } catch { /* fall back to CPU only */ }
+  $('#encoder').replaceChildren(...options.map((o) => el('option', { value: o.id }, o.label)));
+}
+
 // ---- export ----------------------------------------------------------------
 
 async function doExport() {
@@ -423,7 +436,7 @@ async function doExport() {
   try {
     const result = await window.editor.export({
       mode, fast: $('#fast').checked && !$('#fast').disabled, adjust: state.adjust,
-      segments: kept(), deleteOriginal: $('#delete-original').checked,
+      segments: kept(), deleteOriginal: $('#delete-original').checked, encoder: $('#encoder').value,
     });
     d.close();
     if (result.canceled) return;
@@ -505,4 +518,5 @@ window.editor.onSourceReady(async () => { if (!state.src) setSource(await window
 buildSliders();
 applyAdjust();
 renderAll();
+loadEncoders().then(renderTools); // may finish after renderAll(); re-apply the fast-mode disable to it
 window.editor.source().then((info) => { if (info && !state.src) setSource(info); });

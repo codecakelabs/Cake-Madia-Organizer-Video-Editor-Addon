@@ -4,6 +4,7 @@ Extension for Cake Media Organizer. Adds a scissors button to the left rail that
 
 - **Trim and cut**: split at the playhead, remove or restore any part (start, end or middle), drag a cut to adjust it, undo/redo.
 - **Export**: one merged video, or one file per kept part. Optional fast mode (no re-encode, cuts snap to keyframes).
+- **Encoder**: dropdown next to the Export button — CPU (x264) or a detected GPU encoder (NVIDIA NVENC, Intel Quick Sync, AMD AMF). Only encoders actually confirmed to work are listed; with more than one NVIDIA GPU, each appears as its own option by name. Ignored in fast mode, which never re-encodes.
 - **Colour**: brightness, contrast, saturation, vibrance (exported with FFmpeg; the preview approximates vibrance).
 - Never overwrites the original; needs `ffmpeg` and `ffprobe` (same as the app).
 - Optional **"Delete original video after export"** toggle: once export finishes successfully, moves the source file to the Recycle Bin. Off by default, and resets whenever a new video is opened.
