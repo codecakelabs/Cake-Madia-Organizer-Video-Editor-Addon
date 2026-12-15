@@ -8,11 +8,18 @@ const { startExport, partName } = require('./export');
 const VIDEO_TYPES = ['mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg', 'ogv', '3gp'];
 const CHANNELS = ['source', 'library', 'open-library', 'pick-file', 'export', 'cancel', 'reveal', 'encoders'];
 
-/** Actually tries the encoder (a few compiled-in ones never work without matching hardware/drivers). */
+/**
+ * Actually tries the encoder (a few compiled-in ones never work without matching hardware/drivers).
+ * The test frame is well above NVENC/QSV's minimum encode size (a 64x64 frame makes NVENC fail
+ * with "InvalidParam" on real hardware, which looks identical to the encoder being unavailable).
+ */
 function tryEncoder(ffmpeg, codec) {
   return new Promise((resolve) => {
-    execFile(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'nullsrc=s=64x64:d=0.1', '-frames:v', '1',
-      '-c:v', codec, '-f', 'null', '-'], { timeout: 8000, windowsHide: true }, (err) => resolve(!err));
+    execFile(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'nullsrc=s=320x240:d=0.1', '-pix_fmt', 'yuv420p',
+      '-frames:v', '1', '-c:v', codec, '-f', 'null', '-'], { timeout: 8000, windowsHide: true }, (err, stdout, stderr) => {
+        if (err) console.error(`[video-editor] ${codec} unavailable: ${String(stderr || err.message).trim().slice(-300)}`);
+        resolve(!err);
+      });
   });
 }
 
