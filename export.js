@@ -104,9 +104,12 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
   const parts = mode === 'parts' ? pieces.length : 0;
   const report = (fraction) => onProgress({ fraction, part, parts });
   const made = []; // temporary files, removed if anything goes wrong
+  // A unique suffix per attempt: a file a killed/stalled encoder process still has locked
+  // (e.g. a GPU driver releasing its handle slowly) must never collide with a later retry.
+  const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const temp = (file) => {
     const ext = path.extname(file);
-    const tmp = `${file.slice(0, -ext.length || undefined)}.cmo-tmp${ext}`;
+    const tmp = `${file.slice(0, -ext.length || undefined)}.cmo-tmp-${runId}${ext}`;
     made.push(tmp);
     return tmp;
   };
@@ -209,7 +212,12 @@ function startExport({ ffmpeg, source, duration, hasAudio, segments, adjust, mod
   const done = work().then((result) => {
     if (!result.canceled) report(1);
     return result;
-  }).finally(() => { for (const tmp of made) fs.rmSync(tmp, { force: true }); });
+  }).finally(() => {
+    // A failed cleanup (e.g. a just-killed encoder still releasing its file lock) must never
+    // replace the real export error with an unrelated one — Promise.finally() would otherwise
+    // let a thrown error here override whatever `work()` actually settled with.
+    for (const tmp of made) { try { fs.rmSync(tmp, { force: true }); } catch { /* best-effort; a leftover temp file is harmless */ } }
+  });
 
   return { done, cancel() { canceled = true; child?.kill(); } };
 }
