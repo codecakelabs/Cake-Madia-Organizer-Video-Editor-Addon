@@ -57,22 +57,31 @@ function videoEncoderArgs(choice) {
 }
 const encoderArgs = (choice) => [...videoEncoderArgs(choice), ...AUDIO];
 
-/** One re-encoded file holding every kept range, in order. */
+/**
+ * One re-encoded file holding every kept range, in order. Each range gets its own input with
+ * fast, input-side `-ss`/`-t` seeking (like `partArgs`), rather than one input decoded from the
+ * start and cut with a `trim` filter. For a long source — hours of footage is normal for this
+ * app — decoding everything before a late-starting kept range, especially with a CPU-heavy codec
+ * like AV1, can easily take longer than the encoder-stall watchdog allows, with zero progress
+ * output the whole time; it looks exactly like a hang even though nothing is actually stuck.
+ */
 function mergedArgs({ source, hasAudio, segments, adjust, encoder, recover, out }) {
+  const inputArgs = [];
   const chains = [];
-  const inputs = [];
+  const labels = [];
   segments.forEach((s, i) => {
-    chains.push(`[0:v:0]trim=start=${t(s.start)}:end=${t(s.end)},setpts=PTS-STARTPTS[v${i}]`);
-    inputs.push(`[v${i}]`);
+    inputArgs.push('-ss', t(s.start), '-t', t(s.end - s.start), ...(recover ? RECOVERY_FLAGS : []), '-i', source);
+    chains.push(`[${i}:v:0]setpts=PTS-STARTPTS[v${i}]`);
+    labels.push(`[v${i}]`);
     if (hasAudio) {
-      chains.push(`[0:a:0]atrim=start=${t(s.start)}:end=${t(s.end)},asetpts=PTS-STARTPTS[a${i}]`);
-      inputs.push(`[a${i}]`);
+      chains.push(`[${i}:a:0]asetpts=PTS-STARTPTS[a${i}]`);
+      labels.push(`[a${i}]`);
     }
   });
   const colour = ffmpegFilter(adjust);
-  chains.push(`${inputs.join('')}concat=n=${segments.length}:v=1:a=${hasAudio ? 1 : 0}[vj]${hasAudio ? '[a]' : ''}`);
+  chains.push(`${labels.join('')}concat=n=${segments.length}:v=1:a=${hasAudio ? 1 : 0}[vj]${hasAudio ? '[a]' : ''}`);
   chains.push(`[vj]${colour || 'null'}[v]`);
-  return [...(recover ? RECOVERY_FLAGS : []), '-i', source, '-filter_complex', chains.join(';'), '-map', '[v]',
+  return [...inputArgs, '-filter_complex', chains.join(';'), '-map', '[v]',
     ...(hasAudio ? ['-map', '[a]'] : []), ...encoderArgs(encoder), out];
 }
 
